@@ -204,9 +204,13 @@ PIECES['ksfend'] = r'''
   lw    $s2, 0x28($sp)
   lw    $s3, 0x2c($sp)
   lw    $s4, 0x30($sp)
-  j     {FRAME_ORIG}
+  lui   $t8, {AFCH_HI}
+  lw    $t8, {AFTMP_LO}($t8)
   addiu $sp, $sp, 0x40
+  jr    $t8
+  nop
 '''
+# ↑ 12-12: 끝 주소 = 변수 AFV+16(FTGT, 처음 = FRAME_ORIG HUD). 지도 화면 훅 kmapf(mvsub)는 0x80065734(jr ra)로 바꿔 부름
 # kspage: ksframe 프레임 그대로 — 쪽 찾기·그리기 → kx_end 로(ksframe 끝 주소 = {ksfend})
 PIECES['kspage'] = r'''
 kp_lp:
@@ -333,6 +337,8 @@ kd_nul:
 JAL_OPEN = [0x8006A4AC, 0x8006A4F4, 0x8006A558]
 JAL_FRAME = 0x80040830          # 12-10 밤: 0x80040850(마지막 글자 내보내기) 몫은 게임 중 실기에서 화면에 안 남음 → HUD 그리기(0x80054EB4) 직전에 끼워 HUD 와 같은 묶음으로
 FRAME_ORIG = 0x80054EB4
+JAL_MAP = 0x80040848              # 12-12 실기(u1212j 지도 화면 무전 자막 없음): 지도 화면은 0x80040830(HUD) 대신 0x80040848 jal 0x80061820(지도 그리기) → kmapf
+RET_STUB = 0x80065734             # jr ra; nop (0x80065728 함수 끝)
 
 LAYOUT = [(0x80044CA8, 0x80044E6C, ['ksframe', 'kspage', 'kfree', 'ksfend']),
           (0x80072AC8, 0x80072B98, ['ksopen']),

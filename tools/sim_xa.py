@@ -19,7 +19,7 @@ MEMFREE = [0x100000]
 
 
 def machine(exe, subfile):
-    ram = bytearray(open(os.path.join(ROOT, 'work', 'states', 'ingame', 'ram.bin'), 'rb').read())
+    ram = bytearray(open(os.path.join(ROOT, 'work', 'states', *os.environ.get('SIM_STATE', 'ingame').split('/'), 'ram.bin'), 'rb').read())   # 12-12: SIM_STATE=u1212j/x = 지도 화면 무전 중
     import mvsub
     import afsub
     for a0, a1, _ in B.LAYOUT + [(a, b, 0) for a, b in mvsub.CAVES + afsub.FREE] + [(xasub.VARS, xasub.VARS + 0x18, 0), (mvsub.MVV, mvsub.MVV + 48, 0), (0x80063F8C, 0x80063FD0, 0)]:   # 12-10: 자동 배치 자리도
@@ -53,6 +53,7 @@ def machine(exe, subfile):
         elif a == 0x8004A288: uc.reg_write(UC_MIPS_REG_V0, MEMFREE[0])          # 12-10: 가장 큰 빈 블록(가짜)
         elif a == 0x8006A370: log.append(('play', r(UC_MIPS_REG_A0), r(UC_MIPS_REG_A1)))
         elif a in (0x80040C0C, xasub.FRAME_ORIG): log.append(('flush',))
+        elif a == 0x80061820: log.append(('map',))
         else: return
         uc.reg_write(UC_MIPS_REG_PC, RET)
     mu.hook_add(UC_HOOK_CODE, hook)
@@ -117,6 +118,11 @@ def main(img=None):
         chk('  글자 = 검은 그림자 + 흰색', cols == sorted({col0 & 0xFF000000, (col0 & 0xFF000000) | 0x808080}), [hex(c) for c in cols])
         chk('  색 낱말 되돌림·내보내기', u32(mu, GP + 0x3D0) == col0 and log and log[-1] == ('flush',), log[-3:])
         chk('  덩이 그대로(재생 중)', u32(mu, xasub.VARS) == ch_ptr)
+        # 12-12 지도 화면: kmapf = 지도 그리기 → 자막 → HUD 안 부르고 돌아옴 · 끝 주소 되돌림
+        p0 = u32(mu, 0x80086F1C); log.clear(); call(syms['kmapf'])
+        chk('  지도 화면: 지도 → 자막 패킷 → 돌아옴(HUD·내보내기 안 부름)', log == [('map',)] and u32(mu, 0x80086F1C) > p0 and mu.reg_read(UC_MIPS_REG_PC) & 0x1FFFFF == END & 0x1FFFFF
+            and u32(mu, afsub.AFV + 16) == xasub.FRAME_ORIG, (log, hex(u32(mu, afsub.AFV + 16))))
+        mu.mem_write(P(0x80086F1C), struct.pack('<I', p0))
         # 시각이 모든 쪽 밖 → 그리기 없음
         cur = start + 60000 - 150; mu.mem_write(P(GP + 0x80E), bytes([bcd(cur // 4500), bcd((cur // 75) % 60), bcd(cur % 75)]))
         p0 = u32(mu, 0x80086F1C); call(syms['ksframe'])

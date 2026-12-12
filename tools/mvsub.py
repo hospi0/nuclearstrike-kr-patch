@@ -571,6 +571,26 @@ PIECES['kmvd4'] = r'''
   j     0x8006567c
   addiu $sp, $sp, 0x40
 '''
+# 12-12 지도 화면 자막: 지도 그리기 뒤 ksframe(무전·짧은 무전 자막)을 «끝 주소 = jr ra»로 불러 돌아옴, 끝 주소 되돌림
+PIECES['kmapf'] = r'''
+  addiu $sp, $sp, -0x18
+  sw    $ra, 0x14($sp)
+  jal   0x80061820
+  nop
+  lui   $t9, {AFCH_HI}
+  lui   $t0, 0x8006
+  ori   $t0, $t0, 0x5734
+  jal   {ksframe}
+  sw    $t0, {AFTMP_LO}($t9)
+  lui   $t9, {AFCH_HI}
+  lui   $t0, 0x8005
+  ori   $t0, $t0, 0x4eb4
+  sw    $t0, {AFTMP_LO}($t9)
+  lw    $ra, 0x14($sp)
+  nop
+  jr    $ra
+  addiu $sp, $sp, 0x18
+'''
 # 남은 죽은 함수 자리(스테이트 4장 RAM 참조 0) — 빌더가 크기 맞춰 차례로 넣음
 CAVES = [(0x8004BB28, 0x8004BB78), (0x8001A1E8, 0x8001A228), (0x80037E3C, 0x80037E7C), (0x80074854, 0x80074890), (0x80074824, 0x80074854),
          (0x800767C8, 0x80076914),      # 죽은 함수 여섯 이어짐 332 B

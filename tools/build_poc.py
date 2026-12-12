@@ -797,7 +797,10 @@ def main():
         o = a - EXE_BASE + 0x800
         assert struct.unpack_from('<I', exe, o)[0] == jal(0x8001247C), hex(a); struct.pack_into('<I', exe, o, jal(syms['kafplay']))
     o = afsub.AFV - EXE_BASE + 0x800
-    exe[o:o + 44] = bytes(32) + (afsub.SUBFILE.encode() + bytes(12))[:12]
+    exe[o:o + 44] = bytes(16) + struct.pack('<I', xasub.FRAME_ORIG) + bytes(12) + (afsub.SUBFILE.encode() + bytes(12))[:12]   # 12-12: AFV+16 = ksfend 끝 주소(FTGT)
+    o = xasub.JAL_MAP - EXE_BASE + 0x800                       # 12-12 지도 화면 무전 자막
+    assert struct.unpack_from('<I', exe, o)[0] == jal(0x80061820); struct.pack_into('<I', exe, o, jal(syms['kmapf']))
+    assert xasub.FRAME_ORIG == 0x80054EB4 and xasub.RET_STUB == 0x80065734
     afw = lambda t: sum(10 if '가' <= ch <= '힣' or ch in KEXTRA else advs.get(ord(ch), 6) for ch in t)
     afblob, naf, nafl = afsub.build_blob(codec, afw, xasub.wrap, lambda v: PUNCT_SP.sub(r'\1', v).rstrip())
     print('작전 음성 자막', naf, '파일', nafl, '조각', len(afblob), 'B')
