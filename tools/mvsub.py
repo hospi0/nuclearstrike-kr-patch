@@ -66,6 +66,7 @@ def build_blob(codec, width, punct_sp, disc_files):
     head = struct.pack('<I', len(dirs)); base = 4 + 8 * len(dirs)
     for k, o, n in dirs: head += struct.pack('<IHH', k, base + o, n)
     blob = head + bytes(body); assert len(blob) < 0x10000
+    assert len(dirs) < KDIRMAX, ('동영상 목차 상한(MVDIRMAX) 넘음 — 넘으면 모든 영상 자막이 안 나옴', len(dirs), KDIRMAX)
     return blob, len(dirs), len(ko)
 
 
@@ -83,7 +84,7 @@ def asm_params():
     for k, v in NEED.items(): p[k + '_HI'], p[k + '_LO'] = hex(v >> 16), hex(v & 0xFFFF)
     import xasub
     p['MSLOT_HI'], p['MSLOT_LO'] = hilo(xasub.MSLOT)
-    p['MVDIR_HI'], p['MVDIR_LO'] = hilo(MVDIR); p['MVDIRMAX'] = hex((0x500 - 4) // 8 + 1)
+    p['MVDIR_HI'], p['MVDIR_LO'] = hilo(MVDIR); p['MVDIRMAX'] = hex(KDIRMAX)   # 12-12 밤: 자막 영상 161개 > 160(0x500) 이면 모든 영상 자막 건너뜀 → kgrab 과 같은 상한(0x801FD000~+0xA0C, 스테이트 15장 빔)
     p['KDIR_HI'], p['KDIR_LO'] = hilo(MVDIR); p['KDIRMAX'] = hex(KDIRMAX); p['MAPYB'] = MAPYB
     return p
 

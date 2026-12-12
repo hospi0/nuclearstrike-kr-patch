@@ -52,7 +52,33 @@ def decode_ea(d):
     return np.array(L, np.int16), np.array(R, np.int16)
 
 
+SPU_POS = [0, 60, 115, 98, 122]; SPU_NEG = [0, 0, -52, -55, -60]
+
+
+def spu_block(b, st):
+    """15 B → 28 샘플, 표준 PS1 SPU ADPCM(게임 0x8006677c 가 플래그 0 을 끼워 16 B 로 SPU 에 넘김, 12-12 확인).
+    머리 = 필터(위 0~4)<<4 | 시프트(아래, 13~15 = 9 — SPU 동작), 니블은 아래 먼저."""
+    f = min(b[0] >> 4, 4); sh = b[0] & 15
+    if sh > 12: sh = 9
+    p1, p2 = st; out = []
+    for x in b[1:15]:
+        for nib in (x & 15, x >> 4):
+            s = ((((nib ^ 8) - 8) << 12) >> sh) + ((p1 * SPU_POS[f] + p2 * SPU_NEG[f] + 32) >> 6)
+            s = max(-32768, min(32767, s)); p2, p1 = p1, s; out.append(s)
+    st[0], st[1] = p1, p2
+    return out
+
+
 def decode(d, mode=0):
+    """mode 0 = 게임과 같음(0x80066898: 덩이 머리 16 B 뒤 자료를 반으로 → 15 B 배수로 내림, 왼 절반·오른 절반, SPU ADPCM).
+    ★12-12 고침: 예전 mode 0 은 필터 &3(4번 → 0번)·위 니블 먼저로 풀어 지직거림 — 동영상 받아쓰기 전부 이 잘못된 소리로 했었음."""
+    if mode == 0:
+        L = []; R = []; a = [0, 0]; c = [0, 0]
+        for t, b in chunks(d):
+            if not t.startswith(b'au'): continue
+            pay = b[8:]; h = (len(pay) // 2) // 15 * 15
+            for i in range(0, h, 15): L += spu_block(pay[i:i + 15], a); R += spu_block(pay[h + i:h + i + 15], c)
+        return np.array(L, np.int16), np.array(R, np.int16)
     if mode == 2: return decode_ea(d)
     L = []; R = []; sl = [0, 0]; sr = [0, 0]
     for t, b in chunks(d):
