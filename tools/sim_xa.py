@@ -122,6 +122,8 @@ def main(img=None):
         p0 = u32(mu, 0x80086F1C); log.clear(); call(syms['kmapf'])
         chk('  지도 화면: 지도 → 자막 패킷 → 돌아옴(HUD·내보내기 안 부름)', log == [('map',)] and u32(mu, 0x80086F1C) > p0 and mu.reg_read(UC_MIPS_REG_PC) & 0x1FFFFF == END & 0x1FFFFF
             and u32(mu, afsub.AFV + 16) == xasub.FRAME_ORIG, (log, hex(u32(mu, afsub.AFV + 16))))
+        tl = bytes(mu.mem_read(P(p0), 0x34)); ty = struct.unpack_from('<h', tl, 0xE)[0]
+        chk('  지도 화면 띠 y = %d − 11×(줄−1) − 1 · 끝나면 222 되돌림' % mvsub.MAPYB, ty == mvsub.MAPYB - 11 * (nl - 1) - 1 and struct.unpack('<h', mu.mem_read(P(mvsub.MVV + 0x14), 2))[0] == 222, ty)
         mu.mem_write(P(0x80086F1C), struct.pack('<I', p0))
         # 시각이 모든 쪽 밖 → 그리기 없음
         cur = start + 60000 - 150; mu.mem_write(P(GP + 0x80E), bytes([bcd(cur // 4500), bcd((cur // 75) % 60), bcd(cur % 75)]))
