@@ -793,8 +793,9 @@ def main():
     for a in afsub.JAL_LOAD:                                   # 작전 음성(AF) 자막(docs §12)
         o = a - EXE_BASE + 0x800
         assert struct.unpack_from('<I', exe, o)[0] == jal(0x8004C63C), hex(a); struct.pack_into('<I', exe, o, jal(syms['kafload']))
-    o = afsub.JAL_PLAY - EXE_BASE + 0x800
-    assert struct.unpack_from('<I', exe, o)[0] == jal(0x8001247C); struct.pack_into('<I', exe, o, jal(syms['kafplay']))
+    for a in afsub.JAL_PLAY:
+        o = a - EXE_BASE + 0x800
+        assert struct.unpack_from('<I', exe, o)[0] == jal(0x8001247C), hex(a); struct.pack_into('<I', exe, o, jal(syms['kafplay']))
     o = afsub.AFV - EXE_BASE + 0x800
     exe[o:o + 44] = bytes(32) + (afsub.SUBFILE.encode() + bytes(12))[:12]
     afw = lambda t: sum(10 if '가' <= ch <= '힣' or ch in KEXTRA else advs.get(ord(ch), 6) for ch in t)
@@ -824,13 +825,13 @@ def main():
         for i in range(n):
             k, o, sz = struct.unpack_from('<IHH', b, 4 + 8 * i); t = kinds(k); m[t] = max(m.get(t, 0), sz)
         return m
-    xmax = max(struct.unpack_from('<HH', subblob, 4 * k)[1] for k in range(320))
+    xmax = dir_max(subblob, lambda k: 'X')['X']                 # 12-12 무전도 열쇠 목차 꼴(kgrab)
+    assert struct.unpack_from('<I', subblob, 0)[0] < mvsub.KDIRMAX and struct.unpack_from('<I', afblob, 0)[0] < mvsub.KDIRMAX and struct.unpack_from('<I', mvblob, 0)[0] < mvsub.KDIRMAX
     am = dir_max(afblob, lambda k: 'W' if (k >> 16) & 0xFF == 0xFF else 'A'); mm = dir_max(mvblob, lambda k: 'M')
     sizes = {'X': xmax, 'A': am.get('A', 0), 'W': am.get('W', 0), 'M': mm.get('M', 0)}
     print('덩이 최대', sizes, '칸', xasub.SLOT_CAP)
     assert all(sizes[t] <= xasub.SLOT_CAP[t] for t in sizes), sizes
-    for nm, b in (('XNEED', subblob), ('ANEED', afblob), ('MNEED', mvblob)):   # 12-10: 읽기 전 빈 블록 검사 크기
-        assert len(b) + 0x400 <= mvsub.NEED[nm], (nm, len(b), hex(mvsub.NEED[nm]))
+    # 12-12: 세 자막 모두 힙 없이 읽음(mvsub.kgrab·kmvld) — 옛 «읽기 전 빈 블록 검사 크기» 단언 뺌
     # 작전 설정표: 칸 풀 아래 절반 떼기
     nfix = 0
     for m in range(7):

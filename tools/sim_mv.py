@@ -20,7 +20,7 @@ def main(img=None):
     params = dict(LEAD0=B.LEAD0, TRAIL0=B.TRAIL0, KADV=B.KADV, KH=B.KH, KW=B.KW, KYO=B.KYO, MAPIDX=B.MAPIDX, RECS=B.RECS, FONTP=B.FONTP,
                   TPAGE0='0x1b', TPAGE4='0x1f', VBASE=64, B4TP='0x1a', B4U=128, B4X=B.B4X, B4Y=B.B4Y, B4H=2 * B.KH, B4UP=B.B4UP, B4LAST=B.B4UP - 1, ROWSM1=B.ROWS - 1, KX0=B.KX0, KY0=B.KY0, ROWS=B.ROWS, NB=5, **xasub.asm_params(), **afsub.asm_params(), **mvsub.asm_params())
     parts, syms = B.assemble_all(params)
-    ram = bytearray(open(os.path.join(ROOT, 'work', 'states', 'sfmovie', 'ram.bin'), 'rb').read())
+    ram = bytearray(open(os.path.join(ROOT, 'work', 'states', *os.environ.get('SIM_STATE', 'sfmovie').split('/'), 'ram.bin'), 'rb').read())   # 12-12: SIM_STATE=u1212d/x = 오프닝(글꼴 CLUT 0)
     for a0, code, a1 in parts:
         o = a0 - 0x80010000 + 0x800; ram[P(a0):P(a1)] = exe[o:o + a1 - a0]
     for a, n in ((xasub.VARS, 24), (afsub.AFV, 44), (mvsub.MVV, 48)):
@@ -112,6 +112,11 @@ def main(img=None):
         bw = struct.unpack_from('<H', tile[0], 16)[0] if tile else None
         chk('  띠 = 그림 크기 맞춤(가운데·폭·아래)', tile and x == 160 - (w - 16) // 2 and bw == w - 16 and y == (h - 13) - 11 * (nl - 1) - 1, (x, y, bw, nl))
         chk('  글자 패킷 있음', sum(1 for q in pk if len(q) >= 20 and q[7] in (0x64, 0x65, 0x66, 0x67)) >= 2 or sum(1 for q in pk if len(q) == 28) >= 1, len(pk))
+        sp_ = [q for q in pk if len(q) >= 20 and any(q[4 * j + 3] in (0x64, 0x65, 0x66, 0x67) for j in range(1, len(q) // 4))]
+        cl = []
+        for q in sp_:
+            j = next(j for j in range(1, len(q) // 4) if q[4 * j + 3] in (0x64, 0x65, 0x66, 0x67)); cl.append(struct.unpack_from('<H', q, 4 * j + 10)[0])
+        chk('  글자 SPRT CLUT 0 없음(오프닝 = HUD 0x193F)', cl and all(cl), sorted(set(map(hex, cl))))
         chk('  패킷 포인터·개수·끝 낱말 되돌림', u32(0x80086F1C) == p0 and u32(0x800870B8) == c0)
         cx, bw2, yb = struct.unpack('<hhh', mu.mem_read(P(mvsub.MVV + 0x10), 6))
         chk('  SUBV 기본값 되돌림', (cx, bw2, yb) == (160, 304, 222) and u32(mvsub.MVV + 0xC) == syms['ksfend'])

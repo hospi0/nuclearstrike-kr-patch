@@ -11,11 +11,13 @@ import os, sys, re, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, HERE)
 SUBFILE = 'FORTRESS.SYM'
 MVDIR = 0x801FD000                   # 12-12 목차 임시 자리(힙 밖, 받은 스테이트 18장 모두 0x801FD000~+0x600 빔, 스택 흔적은 0x801FF5F0~)
+KDIRMAX = 322                        # kgrab 목차 항목 상한(무전 320) → 0x801FD000 ~ +0xA0C(12-12 받은 스테이트 15장 0x801FD500~0x801FE000 모두 빔)
 MVV = 0x8006E440                     # 죽은 함수(48 B): +0 덩이, +4 임시 포인터, +8 임시 크기·원본 위치, +0xC SUBEND, +0x10/12/14 SUBCX·BW·YB, +0x18 이름
 JAL_OPEN = [0x80067A88, 0x80068018]
 JAL_FLIP = 0x800676E4
 JAL_DEPTH = 0x8006734C        # 재생 함수 안 jal 0x80065710(24비트: gp+0x418=1, +0x41C=3) → 0x80065728(16비트: 2, 2). 화면 isrgb24 = (0x418 == 1)
 FPS = 15
+PAGE_MAX = 70                  # 한 쪽 글자(공백 뺀) 상한 — 패킷 = 글자×2 + 띠, 한도 0x80086F68 = 200
 
 
 def build_blob(codec, width, punct_sp, disc_files):
@@ -46,7 +48,12 @@ def build_blob(codec, width, punct_sp, disc_files):
                 if width(t) <= maxw or not cur: cur = t
                 else: L.append(cur); cur = wd
             if cur: L.append(cur)
-            groups = [L[i:i + 3] for i in range(0, len(L), 3)]
+            groups = []                              # 12-12 실기(SF02 «재생 오류», work/states/u1212c): 쪽 글자 ×2(그림자+글자) 패킷이 한도 200(게임이 이미 ~11 씀)을
+            for l in L:                              # 넘으면 kcount 가 게임 화면 마무리(0x80040C0C)를 불러 영상 중 패킷이 엉킴 → 쪽마다 3줄·글자 PAGE_MAX 이하
+                n = len(l.replace(' ', ''))
+                if groups and len(groups[-1]) < 3 and sum(len(x.replace(' ', '')) for x in groups[-1]) + n <= PAGE_MAX: groups[-1].append(l)
+                else: groups.append([l])
+            assert all(sum(len(x.replace(' ', '')) for x in g) <= PAGE_MAX for g in groups), (nm, a, v)
             tot = sum(len(' '.join(g)) for g in groups); t0 = a
             for g in groups:
                 d = (b - a) * len(' '.join(g)) / tot; P.append((t0, t0 + d, g)); t0 += d
@@ -76,6 +83,7 @@ def asm_params():
     import xasub
     p['MSLOT_HI'], p['MSLOT_LO'] = hilo(xasub.MSLOT)
     p['MVDIR_HI'], p['MVDIR_LO'] = hilo(MVDIR); p['MVDIRMAX'] = hex((0x500 - 4) // 8 + 1)
+    p['KDIR_HI'], p['KDIR_LO'] = hilo(MVDIR); p['KDIRMAX'] = hex(KDIRMAX)
     return p
 
 
@@ -224,17 +232,137 @@ PIECES['kmvdone2'] = r'''
   j     {kmvcall}
   nop
 '''
-# 12-10 밤 실기 맵 화면 크래시: 맵 화면은 힙 빈 곳 2.9 KB — 자막 파일 통째 읽기(무전 23.7 KB) 할당 실패로 게임 정지.
-#   → 읽기 전 가장 큰 빈 블록(0x8004A288, 풀 0) 확인, 모자라면 그 자막만 건너뜀
-PIECES['kmemok'] = r'''
-  move  $t2, $a0
-  move  $t1, $ra
-  jal   0x8004a288
-  move  $a0, $zero
-  sltu  $v0, $v0, $t2
-  xori  $v0, $v0, 1
-  jr    $t1
+# 12-12 공용 «힙 없이 읽기» kgrab(a0 파일 이름, a1 열쇠, a2 칸, a3 최대 크기) → v0 = 읽은 크기(0 = 없음·실패).
+#   파일 = u32 개수 + (u32 열쇠, u16 위치, u16 크기)×개수. 0x8005B43C(2) → 열기 0x80048ED4 → 목차를 KDIR(0x801FD000, ≤KDIRMAX 항목)에 읽기
+#   → 열쇠 찾기 → lseek 0x80049100 → 덩이를 칸에 읽기 → 닫기 0x80048BB0 → 0x8005B43C(되돌림). 무전(XA)·짧은 무전(AF)·지도 소리(WLD)가 씀.
+#   프레임 0x38: 0x10 크기, 0x14 결과, 0x18 이름, 0x1c 모드, s0 열쇠, s1 칸, s2 최대, s3 파일 번호, 0x34 ra. ★jal 지연 슬롯에 로드 안 둠(R3000).
+PIECES['kgrab'] = r'''
+  addiu $sp, $sp, -0x38
+  sw    $ra, 0x34($sp)
+  sw    $s0, 0x20($sp)
+  sw    $s1, 0x24($sp)
+  sw    $s2, 0x28($sp)
+  sw    $s3, 0x2c($sp)
+  move  $s0, $a1
+  move  $s1, $a2
+  move  $s2, $a3
+  sw    $a0, 0x18($sp)
+  sw    $zero, 0x14($sp)
+  jal   0x8005b43c
+  addiu $a0, $zero, 2
+  j     {kg2}
+  sw    $v0, 0x1c($sp)
+'''
+PIECES['kg2'] = r'''
+  lw    $a0, 0x18($sp)
+  lui   $a1, 0x8008
+  lw    $a1, 0x6738($a1)
   nop
+  jal   0x80048ed4
+  nop
+  bltz  $v0, g2_mode
+  move  $s3, $v0
+  move  $a0, $s3
+  lui   $a1, {KDIR_HI}
+  addiu $a1, $a1, {KDIR_LO}
+  addiu $a2, $zero, 4
+  jal   0x800493f8
+  move  $a3, $zero
+  j     {kg3}
+  nop
+g2_mode:
+  j     {kg5}
+  nop
+'''
+PIECES['kg3'] = r'''
+  lui   $t9, {KDIR_HI}
+  lw    $t0, {KDIR_LO}($t9)
+  nop
+  beqz  $t0, g3_close
+  sltiu $t1, $t0, {KDIRMAX}
+  beqz  $t1, g3_close
+  move  $a0, $s3
+  addiu $a1, $t9, {KDIR_LO}
+  addiu $a1, $a1, 4
+  sll   $a2, $t0, 3
+  jal   0x800493f8
+  move  $a3, $zero
+  j     {kg3b}
+  nop
+g3_close:
+  j     {kgclose}
+  nop
+'''
+PIECES['kg3b'] = r'''
+  lui   $t9, {KDIR_HI}
+  addiu $t9, $t9, {KDIR_LO}
+  lw    $t0, 0($t9)
+  addiu $t1, $t9, 4
+g3_lp:
+  beqz  $t0, g3b_close
+  nop
+  lw    $t2, 0($t1)
+  addiu $t0, $t0, -1
+  bne   $t2, $s0, g3_lp
+  addiu $t1, $t1, 8
+  j     {kg4}
+  nop
+g3b_close:
+  j     {kgclose}
+  nop
+'''
+PIECES['kg4'] = r'''
+  lhu   $t3, -4($t1)
+  lhu   $t4, -2($t1)
+  nop
+  beqz  $t4, g4_close
+  sltu  $t5, $s2, $t4
+  bnez  $t5, g4_close
+  sw    $t4, 0x10($sp)
+  move  $a0, $s3
+  move  $a1, $t3
+  jal   0x80049100
+  move  $a2, $zero
+  j     {kg4b}
+  nop
+g4_close:
+  j     {kgclose}
+  nop
+'''
+PIECES['kg4b'] = r'''
+  lw    $a2, 0x10($sp)
+  move  $a0, $s3
+  move  $a1, $s1
+  jal   0x800493f8
+  move  $a3, $zero
+  lw    $t0, 0x10($sp)
+  nop
+  bne   $v0, $t0, g4b_close
+  nop
+  sw    $t0, 0x14($sp)
+g4b_close:
+  j     {kgclose}
+  nop
+'''
+PIECES['kgclose'] = r'''
+  jal   0x80048bb0
+  move  $a0, $s3
+  j     {kg5}
+  nop
+'''
+PIECES['kg5'] = r'''
+  lw    $a0, 0x1c($sp)
+  nop
+  jal   0x8005b43c
+  nop
+  lw    $v0, 0x14($sp)
+  lw    $ra, 0x34($sp)
+  lw    $s0, 0x20($sp)
+  lw    $s1, 0x24($sp)
+  lw    $s2, 0x28($sp)
+  lw    $s3, 0x2c($sp)
+  jr    $ra
+  addiu $sp, $sp, 0x38
 '''
 PIECES['kmvcall'] = r'''
   lw    $t1, 0x30($sp)
@@ -340,7 +468,52 @@ PIECES['kmvf4'] = r'''
   j     {kspage}
   addiu $s0, $t8, 3
 '''
+# 12-12 오프닝(work/states/u1212d/opening.sav, CB00 부팅 때): 한글 띠·KFLAG 는 있으나 그때 글꼴 객체 CLUT = 0 → 글자 SPRT 가 VRAM (0,0)
+#   영상 화소를 색표로 써서 안 보임(띠만 보임). → 내보내기 전 이번에 그린 패킷 중 SPRT(0x64~0x67) CLUT 가 0 인 것만 HUD 색표(1008,100) = 0x193F 로
 PIECES['kmvdone'] = r'''
+  lui   $t9, 0x8008
+  lw    $t0, 0x10($sp)
+  lw    $t1, 0x6f1c($t9)
+  j     {kmvclp}
+  lui   $t6, 0x193f
+'''
+PIECES['kmvclp'] = r'''
+  beq   $t0, $t1, cl_end
+  nop
+  lbu   $t2, 3($t0)
+  j     {kmvcw}
+  addiu $t3, $t0, 4
+cl_end:
+  j     {kmvdn}
+  nop
+'''
+PIECES['kmvcw'] = r'''
+c_w:
+  beqz  $t2, c_nx
+  nop
+  lbu   $t4, 3($t3)
+  addiu $t2, $t2, -1
+  andi  $t5, $t4, 0xfc
+  xori  $t5, $t5, 0x64
+  bnez  $t5, c_wn
+  nop
+  lw    $t5, 8($t3)
+  nop
+  srl   $t7, $t5, 16
+  bnez  $t7, c_sk
+  or    $t5, $t5, $t6
+  sw    $t5, 8($t3)
+c_sk:
+  addiu $t3, $t3, 12
+  addiu $t2, $t2, -3
+c_wn:
+  b     c_w
+  addiu $t3, $t3, 4
+c_nx:
+  j     {kmvclp}
+  addiu $t0, $t0, 0x34
+'''
+PIECES['kmvdn'] = r'''
   lui   $t9, 0x8008
   lw    $a0, 0x10($sp)
   lw    $t1, 0x6f1c($t9)
@@ -402,5 +575,6 @@ PIECES['kmvd4'] = r'''
 CAVES = [(0x8004BB28, 0x8004BB78), (0x8001A1E8, 0x8001A228), (0x80037E3C, 0x80037E7C), (0x80074854, 0x80074890), (0x80074824, 0x80074854),
          (0x800767C8, 0x80076914),      # 죽은 함수 여섯 이어짐 332 B
          (0x80073154, 0x800731D4),      # 넷 이어짐 128 B
-         (0x80072EC4, 0x80072EFC), (0x80072F74, 0x80072FB0), (0x8005C434, 0x8005C460), (0x800692FC, 0x80069324)]
+         (0x80072EC4, 0x80072EFC), (0x80072F74, 0x80072FB0), (0x8005C434, 0x8005C460), (0x800692FC, 0x80069324),
+         (0x8004B2EC, 0x8004B34C)]     # 12-12 오프닝 CLUT 고침 조각용 — 정리 함수(실행 파일·OVL·BIN 참조 0, 스테이트 12장 RAM 참조 0)
 # + 빌더가 고정 자리 꼬리를 더함. 전부 deadcode(실행 파일·덧붙이·작전 BIN 참조 0) + 스테이트 5장 RAM 참조 0(12-10)

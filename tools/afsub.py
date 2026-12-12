@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 r"""게임 중 짧은 무전(AF) 자막 (2026-12-10, docs §12) — 자료 묶음 + 훅 조각. build_poc.py 가 부름.
   경로(정적 확인): 무전 대본(0x8004F490, 분기표 0x80010D58)
-     · 명령 0x32 → 0x8004F754 jal 0x8004C63C = AF 묶음 읽기('%s.af%c', 물체 +0x31 = 글자 '1'~'9', 작전 이름 = *(0x8008CA6C)+0xC 'delta' 등) → 소리 명령 8 로 올림
+     · 명령 0x32 → 0x8004F754 jal 0x8004C63C = AF 묶음 읽기('%s.af%c', 글자 = a0 + 0x31 — ★a0 는 숫자(0x8004F754 = lhu 2(s0), 0x8004D428 = 0). 12-12 까지 lbu 0x31(a0) 로 잘못 읽어 AF 자막이 한 번도 안 맞았음, 작전 이름 = *(0x8008CA6C)+0xC 'delta' 등) → 소리 명령 8 로 올림
      · 명령 0x2A → 0x8004F6CC jal 0x8001247C(0xB, 2 = 묶음(1 = AF), 3 = 번호(0x10(sp) = AF 머리 +0xC 번호), 4 = 조각(0x18(sp)), 7 …)
   자료: /DATA/DELTA.SYM(디버그 심볼, 안 읽힘) 자리 = u32 개수 + 항목(u32 열쇠 = 이름[1] | 이름[5]<<8 | 글자<<16, u16 위치, u16 크기) + 덩이
         덩이 = u8 AF 번호, u8 조각 수, 조각마다 u8 조각, u8 길이(VBlank/4), u8 줄 수, 줄(NUL 끝).
@@ -15,7 +15,7 @@ SUBFILE = 'DELTA.SYM'
 AFV = 0x80063F8C                     # 죽은 함수 자리(68 B): 변수 8개 + 파일 이름
 NAMES = {'DELTA': 'delta', 'DMZ': 'dmz', 'E3DEMO': 'e3demo', 'FORTRESS': 'fortress', 'ISLAND': 'island', 'PEACE1': 'peace1', 'PEACE2': 'peace2'}
 JAL_LOAD = [0x8004F754, 0x8004D428]
-JAL_PLAY = 0x8004F6CC
+JAL_PLAY = [0x8004F6CC, 0x8004F534]   # 대본 소리 명령 0xB · 12-12 실기(u1212h «이건 안 나옴»): 명령 0xC(같은 꼬리표·스택 배치 — 묶음 a2 = s1≠0, 번호 0x10, 조각 0x18)도
 VPS = 60                              # NTSC VBlank/초
 
 
@@ -127,6 +127,8 @@ ka_ld:
   j     {kafload1}
   nop
 '''
+# 12-12 실기(u1212e·f·g, 델타 작전 중 «음성은 나오는데 자막 없음»): 작전 중 힙 가장 큰 빈 블록 2,940 B < DELTA.SYM 통째 읽기(ANEED 15.9 KB)
+#   → kmemok 이 매번 건너뜀. 힙 없이 mvsub.kgrab(이름, 열쇠, 칸, 최대)로 목차·덩이만 읽음. AF 열쇠 글자 = a0 + 0x31(숫자 인자).
 PIECES['kafload1'] = r'''
   lui   $t1, 0x8009
   lw    $t1, -0x3594($t1)
@@ -134,180 +136,67 @@ PIECES['kafload1'] = r'''
   beqz  $t1, ka1_end
   lbu   $s1, 0xd($t1)
   lbu   $t2, 0x11($t1)
-  lbu   $t3, 0x31($s0)
+  addiu $t3, $s0, 0x31
   sll   $t2, $t2, 8
   or    $s1, $s1, $t2
+  andi  $t3, $t3, 0xff
   sll   $t3, $t3, 16
   or    $s1, $s1, $t3
-  lui   $a0, {ANEED_HI}
-  jal   {kmemok}
-  ori   $a0, $a0, {ANEED_LO}
-  beqz  $v0, ka1_end
-  nop
   lui   $a0, {AFNAME_HI}
   addiu $a0, $a0, {AFNAME_LO}
-  lui   $a1, 0x8008
-  lw    $a1, 0x6738($a1)
-  lui   $a2, {AFTMP_HI}
-  addiu $a2, $a2, {AFTMP_LO}
-  addiu $a3, $a2, 4
-  sw    $zero, 0($a2)
-  jal   0x8004a0a8
-  sw    $zero, 0x10($sp)
-ka1_end:
+  move  $a1, $s1
+  lui   $a2, {ASLOT_HI}
+  addiu $a2, $a2, {ASLOT_LO}
+  jal   {kgrab}
+  addiu $a3, $zero, 0x200
+  beqz  $v0, ka1_w
+  lui   $t9, {AFCH_HI}
+  lui   $t0, {ASLOT_HI}
+  addiu $t0, $t0, {ASLOT_LO}
+  sw    $t0, {AFCH_LO}($t9)
+ka1_w:
   j     {kafload2}
   nop
+ka1_end:
+  j     {kafend}
+  nop
 '''
-# kafload2: v0 = 읽기 결과(ka1_end 로 바로 오면 v0 = 원래 함수 값이지만 AFTMP 0 이라 그냥 끝)
+# 지도 소리(WLD) 덩이: 없거나 작전 물체가 바뀌었으면 (이름[1], 이름[5], 0xFF) 열쇠로 WSLOT 에
 PIECES['kafload2'] = r'''
-  lui   $t9, {AFTMP_HI}
-  lw    $t8, {AFTMP_LO}($t9)
+  lui   $t9, {AFCH_HI}
+  lw    $t0, {WCH_LO}($t9)
+  lui   $t1, 0x8009
+  lw    $t1, -0x3594($t1)
+  lw    $t2, {WMS_LO}($t9)
+  beqz  $t0, k2_ld
   nop
-  beqz  $t8, k2_end
+  beq   $t1, $t2, k2_end
   nop
-  bltz  $v0, k2_free
-  nop
-  lw    $t0, 0($t8)
-  addiu $t1, $t8, 4
-k2_lp:
-  beqz  $t0, k2_free
-  nop
-  lw    $t2, 0($t1)
-  addiu $t0, $t0, -1
-  bne   $t2, $s1, k2_lp
-  addiu $t1, $t1, 8
-  j     {kafcopy}
-  addiu $t1, $t1, -8
-k2_free:
-  j     {kaffree}
-  nop
+k2_ld:
+  sw    $zero, {WCH_LO}($t9)
+  sw    $t1, {WMS_LO}($t9)
+  andi  $a1, $s1, 0xffff
+  lui   $at, 0xff
+  j     {kafwl}
+  or    $a1, $a1, $at
 k2_end:
   j     {kafend}
   nop
 '''
-PIECES['kafcopy'] = r'''
-  lhu   $t3, 4($t1)
-  lhu   $a0, 6($t1)
-  addu  $t3, $t3, $t8
-  sw    $t3, {AFSRC_LO}($t9)
-  beqz  $a0, kc_out
-  sw    $a0, {AFSZ_LO}($t9)
-  lui   $v0, {ASLOT_HI}
-  addiu $v0, $v0, {ASLOT_LO}
-  nop
-  nop
-  beqz  $v0, kc_out
-  lui   $t9, {AFTMP_HI}
-  j     {kafcp2}
-  sw    $v0, {AFCH_LO}($t9)
-kc_out:
-  j     {kaffree}
-  nop
-'''
-PIECES['kafcp2'] = r'''
-  lw    $t1, {AFSRC_LO}($t9)
-  lw    $t2, {AFSZ_LO}($t9)
-  move  $t3, $v0
-kc_cp:
-  lbu   $t4, 0($t1)
-  addiu $t1, $t1, 1
-  addiu $t2, $t2, -1
-  sb    $t4, 0($t3)
-  bnez  $t2, kc_cp
-  addiu $t3, $t3, 1
-  j     {kaffree}
-  nop
-'''
-PIECES['kaffree2'] = r'''
-  lui   $t9, {AFTMP_HI}
-  lw    $a0, {AFTMP_LO}($t9)
-  nop
-  beqz  $a0, kf2_end
-  sw    $zero, {AFTMP_LO}($t9)
-  lui   $v0, 0x8008
-  lw    $v0, 0x672c($v0)
-  nop
-  jalr  $v0
-  nop
-kf2_end:
+PIECES['kafwl'] = r'''
+  lui   $a0, {AFNAME_HI}
+  addiu $a0, $a0, {AFNAME_LO}
+  lui   $a2, {WSLOT_HI}
+  addiu $a2, $a2, {WSLOT_LO}
+  jal   {kgrab}
+  addiu $a3, $zero, 0x800
+  beqz  $v0, kw_e
+  lui   $t9, {AFCH_HI}
+  lui   $t0, {WSLOT_HI}
+  addiu $t0, $t0, {WSLOT_LO}
+  sw    $t0, {WCH_LO}($t9)
+kw_e:
   j     {kafend}
-  nop
-'''
-PIECES['kaffree'] = r'''
-  lui   $t9, {AFTMP_HI}
-  lw    $t8, {AFTMP_LO}($t9)
-  lw    $t0, {WCH_LO}($t9)
-  beqz  $t8, kw_out
-  lui   $t1, 0x8009
-  lw    $t1, -0x3594($t1)
-  lw    $t2, {WMS_LO}($t9)
-  beqz  $t0, kw_ld
-  nop
-  beq   $t1, $t2, kw_out
-  nop
-kw_ld:
-  j     {kwld}
-  nop
-kw_out:
-  j     {kaffree2}
-  nop
-'''
-PIECES['kwld'] = r'''
-  sw    $zero, {WCH_LO}($t9)
-  sw    $t1, {WMS_LO}($t9)
-  andi  $t7, $s1, 0xffff
-  lui   $at, 0xff
-  or    $t7, $t7, $at
-  j     {kwfind}
-  nop
-'''
-PIECES['kwfind'] = r'''
-  lw    $t0, 0($t8)
-  addiu $t1, $t8, 4
-kf_lp:
-  beqz  $t0, kf_out
-  nop
-  lw    $t2, 0($t1)
-  addiu $t0, $t0, -1
-  bne   $t2, $t7, kf_lp
-  addiu $t1, $t1, 8
-  lhu   $t3, -4($t1)
-  lhu   $a0, -2($t1)
-  addu  $t3, $t3, $t8
-  sw    $t3, {AFSRC_LO}($t9)
-  beqz  $a0, kf_out
-  sw    $a0, {AFSZ_LO}($t9)
-  j     {kwcopy}
-  nop
-kf_out:
-  j     {kaffree2}
-  nop
-'''
-PIECES['kwcopy'] = r'''
-  lui   $v0, {WSLOT_HI}
-  addiu $v0, $v0, {WSLOT_LO}
-  nop
-  nop
-  beqz  $v0, kwc_out
-  lui   $t9, {AFTMP_HI}
-  j     {kwcp2}
-  sw    $v0, {WCH_LO}($t9)
-kwc_out:
-  j     {kaffree2}
-  nop
-'''
-PIECES['kwcp2'] = r'''
-  lw    $t1, {AFSRC_LO}($t9)
-  lw    $t2, {AFSZ_LO}($t9)
-  move  $t3, $v0
-kwc_cp:
-  lbu   $t4, 0($t1)
-  addiu $t1, $t1, 1
-  addiu $t2, $t2, -1
-  sb    $t4, 0($t3)
-  bnez  $t2, kwc_cp
-  addiu $t3, $t3, 1
-  j     {kaffree2}
   nop
 '''
 PIECES['kafend'] = r'''
@@ -473,13 +362,12 @@ kd_go:
 LAYOUT = [(0x80071F70, 0x80072000, ['kafload']),             # 죽은 함수 셋 이어짐(스테이트 참조 0)
           (0x80049D6C, 0x80049DDC, ['kafplay2']),
           (0x8004A874, 0x8004A8CC, ['kafload2']),
-          (0x80042E08, 0x80042E5C, ['kafcopy']),
-          (0x80076914, 0x8007696C, ['kafcp2']),
-          (0x8007BC94, 0x8007BCE4, ['kaffree2', 'kafend']),
+          (0x8007BC94, 0x8007BCE4, ['kafend']),
           (0x80072E84, 0x80072EC4, ['kafdraw'])]
 
-AUTO = ['kafplay', 'kafplay_af', 'kwplay', 'kwplay_l', 'kwskip', 'kwhit', 'kaffree', 'kwld', 'kwfind', 'kwcopy', 'kwcp2']
+AUTO = ['kafplay', 'kafplay_af', 'kwplay', 'kwplay_l', 'kwskip', 'kwhit', 'kafwl']
 FREE = [(0x80074914, 0x80074958), (0x80049E5C, 0x80049EA0), (0x80044C28, 0x80044C4C), (0x8005B3B0, 0x8005B3D4), (0x8004A6AC, 0x8004A6CC),
         (0x8007A028, 0x8007A048), (0x8006B35C, 0x8006B37C), (0x8005C7D8, 0x8005C7F8), (0x8001623C, 0x8001625C), (0x8004AA40, 0x8004AA5C),
-        (0x80064154, 0x80064178), (0x80072CA4, 0x80072CBC), (0x80072010, 0x80072028), (0x80064978, 0x80064990), (0x8004A5DC, 0x8004A5F4), (0x80079B2C, 0x80079B44), (0x800769C4, 0x800769DC)]
+        (0x80064154, 0x80064178), (0x80072CA4, 0x80072CBC), (0x80072010, 0x80072028), (0x80064978, 0x80064990), (0x8004A5DC, 0x8004A5F4), (0x80079B2C, 0x80079B44), (0x800769C4, 0x800769DC),
+        (0x80042E08, 0x80042E5C), (0x80076914, 0x8007696C), (0x80077124, 0x800771E0)]   # 12-12 힙 없는 읽기로 빈 옛 복사 조각(kafcopy·kafcp2)·무전 ksopen2 자리
 # ↑ 12-10 deadcode(24 B 이상) + 스테이트 5장 RAM 참조 0

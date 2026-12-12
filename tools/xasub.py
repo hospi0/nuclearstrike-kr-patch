@@ -64,9 +64,10 @@ def build_blob(codec, adv_of, punct_sp):
             out += struct.pack('<HHB', int(round(a * UNIT)), int(round(b * UNIT)) + 15, len(L))
             for l in L: out += codec.encode(l) + b'\0'
         chunks[axa * 32 + ch - 1] = bytes(out)
-    idx = bytearray(320 * 4); body = bytearray(); off = len(idx)
-    for k in sorted(chunks):
-        c = chunks[k]; struct.pack_into('<HH', idx, 4 * k, off + len(body), len(c)); body += c
+    # 12-12: 힙 없이 읽기(mvsub.kgrab) — DELTA.SYM·FORTRESS.SYM 과 같은 열쇠 목차: u32 개수 + (u32 열쇠 = 클립 번호, u16 위치, u16 크기)
+    ks = sorted(chunks); idx = bytearray(struct.pack('<I', len(ks))); body = bytearray(); off = 4 + 8 * len(ks)
+    for k in ks:
+        c = chunks[k]; idx += struct.pack('<IHH', k, off + len(body), len(c)); body += c
         body += b'\0' * (-len(body) % 4)
     blob = bytes(idx + body); assert len(blob) < 0x10000, len(blob)
     return blob, len(chunks), sum(len(r) for r in rows.values())
@@ -129,25 +130,20 @@ PIECES['ksopen'] = r'''
   sll   $t0, $t0, 5
   addu  $s2, $t0, $t1
   addiu $s2, $s2, -1
-  lui   $a0, {XNEED_HI}
-  jal   {kmemok}
-  ori   $a0, $a0, {XNEED_LO}
-  beqz  $v0, ko_go
-  nop
   sltiu $at, $s2, 320
   beqz  $at, ko_go
   lui   $a0, {NAME_HI}
   addiu $a0, $a0, {NAME_LO}
-  lui   $a1, 0x8008
-  lw    $a1, 0x6738($a1)
-  lui   $a2, {VTMP_HI}
-  addiu $a2, $a2, {VTMP_LO}
-  addiu $a3, $a2, 4
-  sw    $zero, 0($a2)
-  jal   0x8004a0a8
-  sw    $zero, 0x10($sp)
-  j     {ksopen2}
-  nop
+  move  $a1, $s2
+  lui   $a2, {XSLOT_HI}
+  addiu $a2, $a2, {XSLOT_LO}
+  jal   {kgrab}
+  addiu $a3, $zero, 0x200
+  beqz  $v0, ko_go
+  lui   $t9, {VCHUNK_HI}
+  lui   $t0, {XSLOT_HI}
+  addiu $t0, $t0, {XSLOT_LO}
+  sw    $t0, {VCHUNK_LO}($t9)
 ko_go:
   move  $a0, $s0
   move  $a1, $s1
@@ -158,58 +154,6 @@ ko_go:
   j     0x8006a370
   addiu $sp, $sp, 0x30
 '''
-# ksopen 뒷부분(ksopen 프레임 그대로): v0 = 읽기 결과
-PIECES['ksopen2'] = r'''
-  lui   $t9, {VTMP_HI}
-  lw    $t8, {VTMP_LO}($t9)
-  bltz  $v0, k2_fb
-  sll   $t0, $s2, 2
-  beqz  $t8, k2_go
-  addu  $t0, $t0, $t8
-  lhu   $t1, 0($t0)
-  lhu   $a0, 2($t0)
-  addu  $t1, $t1, $t8
-  sw    $t1, {VSRC_LO}($t9)
-  beqz  $a0, k2_fb
-  sw    $a0, {VSZ_LO}($t9)
-  lui   $v0, {XSLOT_HI}
-  addiu $v0, $v0, {XSLOT_LO}
-  nop
-  nop
-  beqz  $v0, k2_fb
-  lui   $t9, {VTMP_HI}
-  sw    $v0, {VCHUNK_LO}($t9)
-  lw    $t1, {VSRC_LO}($t9)
-  lw    $t2, {VSZ_LO}($t9)
-  move  $t3, $v0
-k2_cp:
-  lbu   $t4, 0($t1)
-  addiu $t1, $t1, 1
-  addiu $t2, $t2, -1
-  sb    $t4, 0($t3)
-  bnez  $t2, k2_cp
-  addiu $t3, $t3, 1
-k2_fb:
-  lui   $t9, {VTMP_HI}
-  lw    $a0, {VTMP_LO}($t9)
-  nop
-  beqz  $a0, k2_go
-  lui   $v0, 0x8008
-  lw    $v0, 0x672c($v0)
-  nop
-  jalr  $v0
-  nop
-k2_go:
-  move  $a0, $s0
-  move  $a1, $s1
-  lw    $ra, 0x2c($sp)
-  lw    $s0, 0x20($sp)
-  lw    $s1, 0x24($sp)
-  lw    $s2, 0x28($sp)
-  j     0x8006a370
-  addiu $sp, $sp, 0x30
-'''
-# ksframe: 프레임 끝. s0 = 덩이 커서, s1 = 경과, s2 = 남은 쪽, s3 = 줄 수, s4 = 옛 색 낱말
 PIECES['ksframe'] = r'''
   addiu $sp, $sp, -0x40
   sw    $ra, 0x3c($sp)
@@ -392,6 +336,5 @@ FRAME_ORIG = 0x80054EB4
 
 LAYOUT = [(0x80044CA8, 0x80044E6C, ['ksframe', 'kspage', 'kfree', 'ksfend']),
           (0x80072AC8, 0x80072B98, ['ksopen']),
-          (0x80077124, 0x800771E0, ['ksopen2']),
           (0x8007350C, 0x800735B8, ['ksdraw']),
           (0x80073CA0, 0x80073D3C, ['ksline'])]

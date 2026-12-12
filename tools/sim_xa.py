@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """무전 자막 훅 흉내 검산(2026-12-10) — 게임 중 스테이트 RAM + 빌드 실행 파일의 바뀐 자리만 덮어 unicorn.
-  가짜: 파일 통째 읽기 0x8004A0A8(디스크의 DMZ.SYM 바이트를 버퍼에) · 할당 *(gp+0x12C) · 풀기 *(0x8008672C) · 원래 재생 0x8006A370 · 내보내기 0x80040C0C. 나머지(PosToInt·글자 그리기)는 진짜.
+  가짜: 12-12 힙 없는 읽기(kgrab) = 모드 0x8005B43C · 열기 0x80048ED4 · 읽기 0x800493F8 · 탐색 0x80049100 · 닫기 0x80048BB0(디스크의 DMZ.SYM 바이트)
+        · 할당·풀기(쓰면 안 됨) · 원래 재생 0x8006A370 · 내보내기 0x80040C0C. 나머지(PosToInt·글자 그리기)는 진짜.
   python tools/sim_xa.py [이미지]"""
 import os, sys, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, HERE)
@@ -28,11 +29,19 @@ def machine(exe, subfile):
     mu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 + UC_MODE_LITTLE_ENDIAN)
     mu.mem_map(0, 0x200000); mu.mem_write(0, bytes(ram)); mu.mem_map(0x1F800000, 0x1000)
     mu.mem_write(P(RET), b'\x08\x00\xe0\x03' + b'\0' * 4)
-    log = []; nxt = [SMALL]
+    log = []; nxt = [SMALL]; fpos = [0]
     def hook(uc, a, s, _):
         a |= 0x80000000; r = uc.reg_read
         if a == END: uc.emu_stop(); return
-        if a == 0x8004A0A8:
+        if a == 0x8005B43C: log.append(('mode', r(UC_MIPS_REG_A0))); uc.reg_write(UC_MIPS_REG_V0, 7)
+        elif a == 0x80048ED4:
+            log.append(('open', bytes(uc.mem_read(P(r(UC_MIPS_REG_A0)), 14)).split(b'\0')[0], r(UC_MIPS_REG_A1))); fpos[0] = 0; uc.reg_write(UC_MIPS_REG_V0, 3)
+        elif a == 0x800493F8:
+            n = r(UC_MIPS_REG_A2); b = subfile[fpos[0]:fpos[0] + n]; uc.mem_write(P(r(UC_MIPS_REG_A1)), b); fpos[0] += len(b)
+            log.append(('read', r(UC_MIPS_REG_A0), n, r(UC_MIPS_REG_A1))); uc.reg_write(UC_MIPS_REG_V0, len(b))
+        elif a == 0x80049100: fpos[0] = r(UC_MIPS_REG_A1); log.append(('seek', r(UC_MIPS_REG_A1), r(UC_MIPS_REG_A2))); uc.reg_write(UC_MIPS_REG_V0, fpos[0])
+        elif a == 0x80048BB0: log.append(('close', r(UC_MIPS_REG_A0)))
+        elif a == 0x8004A0A8:
             name = bytes(uc.mem_read(P(r(UC_MIPS_REG_A0)), 12)).split(b'\0')[0]
             arg5 = struct.unpack('<i', uc.mem_read(P(r(UC_MIPS_REG_SP) + 0x10), 4))[0]
             uc.mem_write(P(BIG), subfile); uc.mem_write(P(r(UC_MIPS_REG_A2)), struct.pack('<I', BIG))
@@ -69,16 +78,24 @@ def main(img=None):
         ST = 0x801E9000
         mu.mem_write(P(ST), b'AXA_%02d.XA\0' % axa); mu.mem_write(P(ST + 0x1C), struct.pack('<II', ch, 100))
         call(syms['ksopen'], a0=ST, a1=FLAG)
-        key = axa * 32 + ch - 1; off, sz = struct.unpack_from('<HH', sub, 4 * key)
+        key = axa * 32 + ch - 1; n = struct.unpack_from('<I', sub, 0)[0]
+        off, sz = [(o, z) for k, o, z in (struct.unpack_from('<IHH', sub, 4 + 8 * i) for i in range(n)) if k == key][0]
         ch_ptr = u32(mu, xasub.VARS)
         kinds = [x[0] for x in log]
-        chk('열기 %d/%d: 읽기·고정 칸 복사·임시 풀기·재생' % (axa, ch), kinds == ['load', 'free', 'play'] and log[0][1] == b'DMZ.SYM' and ch_ptr == xasub.XSLOT
-            and log[1][1] == BIG and log[2][1:] == (ST, FLAG), log)
+        chk('열기 %d/%d: 힙 없이 목차·덩이만(모드·열기·읽기 2·탐색·읽기·닫기·모드)·재생' % (axa, ch),
+            kinds == ['mode', 'open', 'read', 'read', 'seek', 'read', 'close', 'mode', 'play'] and log[1][1] == b'DMZ.SYM' and ch_ptr == xasub.XSLOT and log[-1][1:] == (ST, FLAG), log)
+        rd = [x for x in log if x[0] == 'read']
+        chk('  목차는 0x801FD000·덩이는 XSLOT·탐색 = 덩이 위치·모드 되돌림', rd[0][3] == mvsub.MVDIR and rd[2][3] == xasub.XSLOT and rd[2][2] == sz
+            and ('seek', off, 0) in log and log[0] == ('mode', 2) and log[7] == ('mode', 7) and not any(x[0] in ('alloc', 'free', 'load') for x in log), rd)
         chk('  덩이 = 자료 그대로', bytes(mu.mem_read(P(ch_ptr), sz)) == sub[off:off + sz])
-        if axa == 0:                                    # 12-10 밤 맵 화면 크래시: 빈 블록 모자라면 읽기 건너뛰고 원래 재생만
-            MEMFREE[0] = 0xB7C; log.clear(); mu.mem_write(P(xasub.VARS), bytes(4)); call(syms['ksopen'], a0=ST, a1=FLAG)
-            chk('  빈 블록 모자람 = 읽기 없이 재생만', [x[0] for x in log] == ['play'] and u32(mu, xasub.VARS) == 0, log)
-            MEMFREE[0] = 0x100000; log.clear(); call(syms['ksopen'], a0=ST, a1=FLAG)   # 되돌림: 정상 열기
+        if axa == 0:                                    # 자막 없는 클립 = 덩이 없이 원래 재생만
+            keys = {k for k, o, z in (struct.unpack_from('<IHH', sub, 4 + 8 * i) for i in range(n))}
+            miss = next(k for k in range(320) if k not in keys)
+            mu.mem_write(P(ST), b'AXA_%02d.XA\0' % (miss // 32)); mu.mem_write(P(ST + 0x1C), struct.pack('<I', miss % 32 + 1))
+            log.clear(); mu.mem_write(P(xasub.VARS), bytes(4)); call(syms['ksopen'], a0=ST, a1=FLAG)
+            chk('  자막 없는 클립 = 덩이 0·닫고 재생', u32(mu, xasub.VARS) == 0 and [x[0] for x in log][-3:] == ['close', 'mode', 'play'] and 'seek' not in [x[0] for x in log], log)
+            mu.mem_write(P(ST), b'AXA_%02d.XA\0' % axa); mu.mem_write(P(ST + 0x1C), struct.pack('<I', ch))
+            log.clear(); call(syms['ksopen'], a0=ST, a1=FLAG)   # 되돌림: 정상 열기
         # 프레임: 재생 중, 첫 쪽 가운데 시각
         npg = sub[off]; s0, e0, nl = struct.unpack_from('<HHB', sub, off + 1)
         mid = (s0 + e0) // 2
