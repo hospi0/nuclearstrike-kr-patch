@@ -11,7 +11,7 @@ import os, sys, re, struct
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, HERE)
 SUBFILE = 'FORTRESS.SYM'
 MVDIR = 0x801FD000                   # 12-12 목차 임시 자리(힙 밖, 받은 스테이트 18장 모두 0x801FD000~+0x600 빔, 스택 흔적은 0x801FF5F0~)
-MAPYB = 190                          # 지도 화면 자막 마지막 줄 y(안내 글씨 띠 ~203~220 위)
+MAPYB = 222                          # 지도 화면 자막 마지막 줄 y — 12-12 세션 2: 그리기 영역을 되돌리므로 게임 중과 같음(안내 글씨 203~220 아래). 조각은 이 값을 따로 안 씀
 KDIRMAX = 322                        # kgrab 목차 항목 상한(무전 320) → 0x801FD000 ~ +0xA0C(12-12 받은 스테이트 15장 0x801FD500~0x801FE000 모두 빔)
 MVV = 0x8006E440                     # 죽은 함수(48 B): +0 덩이, +4 임시 포인터, +8 임시 크기·원본 위치, +0xC SUBEND, +0x10/12/14 SUBCX·BW·YB, +0x18 이름
 JAL_OPEN = [0x80067A88, 0x80068018]
@@ -572,29 +572,44 @@ PIECES['kmvd4'] = r'''
   j     0x8006567c
   addiu $sp, $sp, 0x40
 '''
+# 12-12 세션 2(u1212m): 지도 그리기가 안내 글씨 줄용 그리기 영역 E3/E4 (72,203)~(301,220) 을 체인 가운데 넣고 안 되돌림 → 뒤에 붙는 자막 전부 잘림.
+#   지도 그리기 뒤 DR_AREA 패킷(E3 0,base · E4 319,base+239, base = 256 × *(0x80087130) 버퍼 번호)으로 화면 전체를 되돌린 뒤 자막
+PIECES['kmarea'] = r'''
+  lui   $t9, 0x8008
+  lw    $v0, 0x6f1c($t9)
+  lw    $t1, 0x7130($t9)
+  addiu $v1, $v0, 0x34
+  sw    $v1, 0x6f1c($t9)
+  addiu $at, $zero, 2
+  sb    $at, 3($v0)
+  sll   $t1, $t1, 18
+  lui   $at, 0xe300
+  or    $t2, $t1, $at
+  sw    $t2, 4($v0)
+  lui   $at, 0xe403
+  ori   $at, $at, 0xbd3f
+  or    $t2, $t1, $at
+  j     {kcount}
+  sw    $t2, 8($v0)
+'''
 # 12-12 지도 화면 자막(u1212l: 글자 y 224 = 지도 화면 그리기 영역 밖에서 잘림 → 마지막 줄 y MAPYB 로, 아래 안내 글씨 위): 지도 그리기 뒤 ksframe(무전·짧은 무전 자막)을 «끝 주소 = jr ra»로 불러 돌아옴, 끝 주소 되돌림
 PIECES['kmapf'] = r'''
   addiu $sp, $sp, -0x18
   sw    $ra, 0x14($sp)
   jal   0x80061820
   nop
-  lui   $t8, {SUBV_HI}
-  addiu $t1, $zero, {MAPYB}
-  sh    $t1, {SUBYB_LO}($t8)
+  jal   {kmarea}
+  nop
   lui   $t9, {AFCH_HI}
   lui   $t0, 0x8006
   ori   $t0, $t0, 0x5734
   jal   {ksframe}
   sw    $t0, {AFTMP_LO}($t9)
-  lui   $t8, {SUBV_HI}
-  addiu $t1, $zero, 222
-  sh    $t1, {SUBYB_LO}($t8)
+  lw    $ra, 0x14($sp)
   lui   $t9, {AFCH_HI}
   lui   $t0, 0x8005
   ori   $t0, $t0, 0x4eb4
   sw    $t0, {AFTMP_LO}($t9)
-  lw    $ra, 0x14($sp)
-  nop
   jr    $ra
   addiu $sp, $sp, 0x18
 '''

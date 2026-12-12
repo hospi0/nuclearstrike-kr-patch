@@ -119,11 +119,14 @@ def main(img=None):
         chk('  색 낱말 되돌림·내보내기', u32(mu, GP + 0x3D0) == col0 and log and log[-1] == ('flush',), log[-3:])
         chk('  덩이 그대로(재생 중)', u32(mu, xasub.VARS) == ch_ptr)
         # 12-12 지도 화면: kmapf = 지도 그리기 → 자막 → HUD 안 부르고 돌아옴 · 끝 주소 되돌림
+        mu.mem_write(P(0x80087130), struct.pack('<I', 1))
         p0 = u32(mu, 0x80086F1C); log.clear(); call(syms['kmapf'])
         chk('  지도 화면: 지도 → 자막 패킷 → 돌아옴(HUD·내보내기 안 부름)', log == [('map',)] and u32(mu, 0x80086F1C) > p0 and mu.reg_read(UC_MIPS_REG_PC) & 0x1FFFFF == END & 0x1FFFFF
             and u32(mu, afsub.AFV + 16) == xasub.FRAME_ORIG, (log, hex(u32(mu, afsub.AFV + 16))))
-        tl = bytes(mu.mem_read(P(p0), 0x34)); ty = struct.unpack_from('<h', tl, 0xE)[0]
-        chk('  지도 화면 띠 y = %d − 11×(줄−1) − 1 · 끝나면 222 되돌림' % mvsub.MAPYB, ty == mvsub.MAPYB - 11 * (nl - 1) - 1 and struct.unpack('<h', mu.mem_read(P(mvsub.MVV + 0x14), 2))[0] == 222, ty)
+        ar = bytes(mu.mem_read(P(p0), 0x34))   # 12-12 세션 2: 지도 그리기가 남긴 좁은 그리기 영역 → 화면 전체(버퍼 1 = y 256~495)
+        chk('  지도 화면: 영역 패킷 E3 (0,256) · E4 (319,495)', ar[3] == 2 and struct.unpack_from('<II', ar, 4) == (0xE3000000 | 256 << 10, 0xE4000000 | 495 << 10 | 319), ar[:12].hex())
+        tl = bytes(mu.mem_read(P(p0 + 0x34), 0x34)); ty = struct.unpack_from('<h', tl, 0xE)[0]
+        chk('  지도 화면 띠 y = %d − 11×(줄−1) − 1 · 마지막 줄 변수 222 그대로' % mvsub.MAPYB, ty == mvsub.MAPYB - 11 * (nl - 1) - 1 and struct.unpack('<h', mu.mem_read(P(mvsub.MVV + 0x14), 2))[0] == 222, ty)
         mu.mem_write(P(0x80086F1C), struct.pack('<I', p0))
         # 시각이 모든 쪽 밖 → 그리기 없음
         cur = start + 60000 - 150; mu.mem_write(P(GP + 0x80E), bytes([bcd(cur // 4500), bcd((cur // 75) % 60), bcd(cur % 75)]))

@@ -709,6 +709,7 @@ def auto_layout(params, ks):
                 k = min(fit, key=lambda k: room[k])
             room[k] -= size[n]; caves[k][2].append(n)
         ok = sum(len(c[2]) for c in caves) == len(size)
+    if not ok: print(sorted(size.items(), key=lambda x:-x[1]), sorted(b - a for a, b, _ in caves))
     if not ok: raise AssertionError(('자동 조각 자리 없음', sum(size.values()), sum(b - a for a, b, _ in caves)))
     return [(a, b, L) for a, b, L in caves if L]
 
